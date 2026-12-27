@@ -24,7 +24,7 @@ export function createGame(mode, seed) {
     streak: 0, folds: 0, moths: 0, bestFold: 0, penalty: 0, wait: 0, over: false,
     hatched: new Array(24).fill(0), history: [],
   };
-  if (mode === 'night') for (let i = 0; i < 6; i++) spawn(g);
+  if (mode === 'night') for (let i = 0; i < 6; i++) spawn(g).life += i * 3 * TPS; // so they never all fade at once
   if (mode === 'rush') for (let i = 0; i < 10; i++) spawn(g);
   if (mode === 'daily') for (let i = 0; i < 12; i++) spawn(g);
   return g;

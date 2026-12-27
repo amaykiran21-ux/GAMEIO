@@ -75,7 +75,7 @@ export function createScene(canvas) {
     for (const h of g.holes) hole(h.x, h.y, h.id);
     for (const s of g.spots) {
       const age = (g.tick - s.born) / 12, pop = g.mode === 'daily' || s.born === 0 ? 1 : ease(clamp(age));
-      const left = s.max ? s.life / s.max : 1;
+      const left = s.max ? Math.min(1, s.life / s.max) : 1;
       let x = s.x, r = R * (0.6 + 0.4 * pop);
       c.globalAlpha = a * pop;
       if (s.max && !back) {

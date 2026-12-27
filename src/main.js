@@ -99,7 +99,7 @@ async function finish() {
   setTimeout(() => {
     if (state !== 'over' || me !== launching) return;
     card(`<h2 id="sheet-title">${record && old ? 'New best' : TITLES[mode]}</h2><p>${line}</p><span class="big">${fmt(end.score)}</span>
-      <p id="rank">${sent ? 'Checking the leaderboard…' : 'Played offline, so this run is not on the leaderboard.'}</p>
+      <p id="rank">${!end.score ? 'No points this time, so there is nothing to post.' : sent ? 'Checking the leaderboard…' : 'Played offline, so this run is not on the leaderboard.'}</p>
       <dl class="stats"><div><dt>Moths opened</dt><dd>${end.moths}</dd></div><div><dt>Biggest fold</dt><dd>${end.bestFold}</dd></div><div><dt>Your best</dt><dd>${fmt(Math.max(old, end.score))}</dd></div></dl>
       ${fresh.length ? `<p><b>New in your field guide</b></p><div class="new">${fresh.slice(0, 8).map((s) => `<div><canvas data-moth="${s.id}"></canvas>${s.name}</div>`).join('')}</div>` : ''}
       <button class="go" data-act="again">Play again</button><div class="row"><button data-act="share">Copy result</button><button data-act="home">Home</button></div>`);
@@ -108,7 +108,7 @@ async function finish() {
   shareText = `Mothfold: ${TITLES[mode]}${mode === 'daily' ? ' ' + end.day : ''}\n${fmt(end.score)} points, ${plural(end.moths, 'moth')}`
     + (mode === 'daily' ? '\n' + end.history.map((n) => (n < 0 ? '🕳️' : n === 0 ? '▫️' : n === 1 ? '🟦' : n === 2 ? '🟪' : '🦋')).join('') : '')
     + (location.protocol.startsWith('http') && !/claude/.test(location.host) ? '\n' + location.origin + location.pathname : '');
-  if (!sent) return;
+  if (!sent || !end.score) return;
   let msg;
   try { const r = await submitRun(sent.run, folds, end.tick); msg = r.rank ? `You are number ${r.rank} ${mode === 'daily' ? 'today' : 'this week'}, as ${playerName()}.` : 'Score saved.'; }
   catch { msg = 'Could not reach the leaderboard, so this run was not saved to it.'; }
