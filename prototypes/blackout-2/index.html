@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Blackout prototype 2</title>
+<meta name="claude:search" content="Blackout is a rough arcade prototype. You are a stone gargoyle loose in an apartment block: punch people out in dark rooms, avoid them in lit rooms, and smash lamps to turn one into the other. Blocky black and yellow 1980s style, played by swiping or with arrow keys.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&display=swap">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#07070d;overflow:hidden;overscroll-behavior:none}
+body{color:#fff;font:16px/1.4 Silkscreen,ui-monospace,monospace;user-select:none;-webkit-user-select:none;touch-action:none}
+canvas{position:fixed;inset:0;margin:auto;touch-action:none}
+#card{position:fixed;inset:0;display:grid;place-items:center;background:#07070dd9;padding:16px;text-align:center}
+#card[hidden]{display:none}
+#card div{max-width:350px}
+h1{font-size:44px;line-height:1;margin:0 0 14px;color:#ffd23f}
+p{margin:10px 0}b{color:#ffd23f}i{font-style:normal;color:#b9bed3}
+button{font:700 20px Silkscreen,monospace;color:#07070d;background:#ffd23f;border:0;min-height:56px;padding:0 28px;margin-top:12px;cursor:pointer}
+button:focus-visible{outline:4px solid #fff}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="card"><div><canvas id="hero" width="300" height="190" style="position:static;width:200px;margin:0 auto"></canvas><h1 id="t">Blackout</h1><p id="m"></p><button id="go">Play</button></div></div>
+<script>
+{
+// ---------- rules (no drawing in here, so it can be simulated at speed)
+const COLS = 3, ROWS = 6, RW = 112, RH = 84, BW = COLS * RW, BH = ROWS * RH, DT = 1 / 60;
+const RUN = 190, HOP = 0.13, TOUCH = 17, REACH = 24, CLEAN = 5;
+const rnd = (a = 1, b = 0) => b + Math.random() * (a - b);
+const newGame = () => {
+  const g = { score: 0, lives: 3, clean: 0, wave: 0, chain: 0, best: 0, over: false, ev: [], t: 0, m: { x: BW / 2, row: ROWS - 1, y: 0, dir: 0, face: 1, hop: 0, from: 0, next: null, safe: 0 } };
+  nextWave(g); return g;
+};
+function nextWave(g) {
+  g.wave++; g.t = 0; g.hit = false; g.tell = Math.max(0.16, 0.42 - g.wave * 0.04); // warning time shrinks each night
+  g.frenzy = 0; g.done = 0; g.extra = 0; g.people = [];
+  g.rooms = Array.from({ length: ROWS * COLS }, (_, i) => ({ lit: Math.floor(i / COLS) < ROWS - 1, lamp: rnd(RW - 26, 26), fix: 0 }));
+  g.m.safe = Math.max(g.m.safe, 1.2);
+  for (let i = 0; i < Math.min(16, 5 + g.wave * 2); i++) add(g, false, Math.floor(rnd(ROWS - 1.01)));
+  for (let i = 0; i < (g.wave < 2 ? 0 : g.wave < 4 ? 1 : 2); i++) add(g, true, i * 2);
+}
+function add(g, guard, row) { g.people.push({ guard, row, x: rnd(BW - 20, 20), dir: rnd() < 0.5 ? -1 : 1, think: rnd(2), climb: 0, from: row, mood: 'calm', stun: 0, wind: 0 }); }
+const roomAt = (g, row, x) => g.rooms[row * COLS + Math.max(0, Math.min(COLS - 1, Math.floor(x / RW)))];
+const inBeam = (p, x) => { const d = (x - p.x) * p.dir; return d > -4 && d < 100; };
+const exposed = (g) => !g.frenzy && (roomAt(g, g.m.row, g.m.x).lit || g.people.some((p) => p.guard && p.row === g.m.row && !p.climb && inBeam(p, g.m.x)));
+
+function steer(g, d) { // d is 'left' 'right' 'up' 'down'
+  const m = g.m;
+  if (d === 'left' || d === 'right') { m.dir = m.face = d === 'left' ? -1 : 1; return; }
+  if (m.hop > 0) { m.next = d; return; }
+  const to = m.row + (d === 'up' ? -1 : 1);
+  if (to < 0 || to >= ROWS) return;
+  m.from = m.row; m.row = to; m.hop = HOP; g.ev.push(['hop']);
+}
+function step(g) {
+  if (g.over) return;
+  g.t += DT; const m = g.m;
+  if (g.done) { g.done -= DT; if (g.done <= 0) nextWave(g); return; }
+  m.safe = Math.max(0, m.safe - DT);
+  if (g.frenzy) { g.frenzy = Math.max(0, g.frenzy - DT); if (!g.frenzy) g.ev.push(['frenzyEnd']); }
+  m.x = Math.max(12, Math.min(BW - 12, m.x + m.dir * RUN * DT));
+  if (m.hop > 0) { m.hop -= DT; if (m.hop <= 0) { m.hop = 0; const n = m.next; m.next = null; if (n) steer(g, n); } }
+  const room = roomAt(g, m.row, m.x), rx = m.x % RW;
+  if (m.hop < HOP / 2 && room.lit && Math.abs(rx - room.lamp) < 13) {
+    room.lit = false; room.fix = 0; g.score += 10; g.ev.push(['smash', m.x, m.row]);
+    for (const p of g.people) if (!p.climb && p.row === m.row && roomAt(g, p.row, p.x) === room) p.stun = 1.1; // the bang startles everyone in the room
+    if (g.rooms.every((r) => !r.lit)) { g.frenzy = 6; g.score += 1000; g.ev.push(['blackout']); }
+  }
+  g.glare = exposed(g) ? (g.glare || 0) + DT : 0; // a quick dash through light keeps the chain
+  if (g.glare > 0.5 && g.chain) { g.chain = 0; g.ev.push(['chainLost']); }
+
+  const angry = Math.min(1.5, 1 + g.wave * 0.05 + Math.max(0, g.t - 40) * 0.01);
+  if (g.t > 60 + g.extra * 20) { g.extra++; add(g, true, m.row < 3 ? ROWS - 1 : 0); g.ev.push(['guard']); }
+  const fixing = new Set();
+  for (const p of g.people) {
+    if (p.climb) { p.climb = Math.max(0, p.climb - DT); continue; }
+    if (p.stun > 0) { p.stun -= DT; p.mood = 'stun'; continue; }
+    const r = roomAt(g, p.row, p.x), same = p.row === m.row, gap = m.x - p.x, near = same && Math.abs(gap) < 150;
+    const litM = roomAt(g, m.row, m.x).lit;
+    let v; p.think -= DT;
+    if (g.frenzy || (!p.guard && near && !r.lit)) { // scared in the dark
+      p.mood = 'scared'; v = 100;
+      if (near) p.dir = gap > 0 ? -1 : 1;
+      if ((p.x < 14 && p.dir < 0) || (p.x > BW - 14 && p.dir > 0)) v = 0;
+    } else if (near && !m.safe && (p.guard ? inBeam(p, m.x) || (r.lit && litM) : r.lit && litM)) { // sees you: attack
+      p.mood = 'attack'; p.dir = gap > 0 ? 1 : -1;
+      p.wind += DT; v = p.wind < g.tell ? 0 : (p.guard ? 96 : 72) * angry; // winds up first, so you can react
+    } else {
+      p.mood = 'calm'; v = p.guard ? 55 : 42;
+      if (!r.lit && !fixing.has(r)) { // finds the switch and puts the light back on
+        fixing.add(r); v = 0; r.fix += DT / (Math.max(0.75, 1.25 - g.wave * 0.05) * (p.guard ? 0.75 : 1)); p.mood = 'fix';
+        if (r.fix >= 1) { r.fix = 0; r.lit = true; p.think = 0.5; g.ev.push(['relight']); }
+      } else if (p.think <= 0) {
+        p.think = rnd(3.5, 1.2);
+        // drawn towards a dark room on this floor, otherwise wanders
+        const c = Math.floor(p.x / RW), dark = [0, 1, 2].filter((i) => !g.rooms[p.row * COLS + i].lit && i !== c);
+        p.dir = dark.length && rnd() < 0.6 ? Math.sign(dark[0] - c) : rnd() < 0.5 ? -1 : 1;
+      }
+    }
+    if (p.mood !== 'attack') p.wind = Math.max(0, p.wind - DT * 2);
+    p.x += p.dir * v * DT;
+    if (p.x < 10 || p.x > BW - 10) {
+      p.x = Math.max(10, Math.min(BW - 10, p.x));
+      if (p.mood === 'calm') {
+        const to = p.row + (p.guard ? Math.sign(m.row - p.row) || 1 : rnd() < 0.5 ? -1 : 1);
+        if (rnd() < 0.6 && to >= 0 && to < ROWS) { p.from = p.row; p.row = to; p.climb = 0.8; }
+        p.dir *= -1; p.think = 2;
+      }
+    }
+  }
+  for (const r of g.rooms) if (!fixing.has(r)) r.fix = 0;
+
+  if (m.hop < HOP / 2) for (const p of g.people) {
+    if (p.climb || p.row !== m.row || Math.abs(p.x - m.x) > REACH) continue;
+    const danger = !g.frenzy && !(p.stun > 0) && (roomAt(g, p.row, p.x).lit || (p.guard && inBeam(p, m.x)));
+    if (danger) {
+      if (m.safe || p.wind < g.tell || Math.abs(p.x - m.x) > TOUCH) continue; // only someone who has seen you can hit you
+      g.lives--; g.hit = true; g.clean = 0; g.chain = 0; m.safe = 2.5; m.dir = 0; g.ev.push(['hurt', m.x, m.row]);
+      if (g.lives <= 0) { g.over = true; g.ev.push(['over']); return; }
+    } else {
+      p.dead = true; g.chain++; g.best = Math.max(g.best, g.chain);
+      const pts = 100 * 2 ** Math.min(4, g.chain - 1) * (p.guard ? 2 : 1);
+      g.score += pts; g.ev.push(['punch', p.x, p.row, pts, g.chain, p.x === m.x ? m.face : Math.sign(p.x - m.x), p.guard]);
+    }
+  }
+  g.people = g.people.filter((p) => !p.dead);
+  if (!g.people.some((p) => !p.guard)) { g.score += 500; g.done = 1.3;
+    if (!g.hit) g.clean++; // nights in a row without losing a life
+    const won = g.clean >= CLEAN && g.lives < 3;
+    if (won) { g.lives++; g.clean = 0; }
+    g.ev.push(['clear', won]); }
+}
+
+// ---------- drawing: everything is a box
+const cv = document.getElementById('c'), screen2d = cv.getContext('2d'), VW = 360, VH = 640, OX = 12, OY = 84;
+let k = 1, c = screen2d;
+function resize() {
+  const s = Math.min(innerWidth / VW, innerHeight / VH), d = Math.min(3, devicePixelRatio || 1);
+  cv.width = VW * s * d; cv.height = VH * s * d; cv.style.width = VW * s + 'px'; cv.style.height = VH * s + 'px'; k = s * d;
+}
+addEventListener('resize', resize); resize();
+const box = (x, y, w, h, col) => { c.fillStyle = col; c.fillRect(Math.round(x / 2) * 2, Math.round(y / 2) * 2, w, h); };
+const text = (s, x, y, size, col, al = 'left') => { c.font = `700 ${size}px Silkscreen, monospace`; c.textAlign = al; c.fillStyle = col; c.fillText(s, x, y); };
+let fly = [], stars = [], jab = { t: 0, dir: 1, arm: 0 };
+let bits = [], pops = [], shake = 0, stop = 0, flash = 0, banner = null, clock = 0;
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+// The gargoyle: a list of blocks, outlined first so it reads on yellow and on black
+function gargoyle(x, y, o) {
+  const f = o.face, run = o.run ? Math.sin(clock * 22) : 0, up = o.hop ? 4 : Math.abs(run) * 3, hit = o.jab > 0 ? Math.min(1, o.jab / 0.1) : 0;
+  y -= up;
+  const lead = o.arm ? -1 : 1, fist = (side) => {
+    let fx = side * 26 + run * side * 4, fy = -20 - run * side * 4;
+    if (o.hop) { fx = side * 19; fy = -44; }
+    if (hit && side === lead) { fx = o.dir * (22 + 20 * hit); fy = -26; }
+    return [fx - 10, fy, 20, 19];
+  };
+  const L = fist(-1), R = fist(1), step = run * 3;
+  const arm = (b) => { const cx = b[0] + 10; return [Math.min(0, cx), b[1] + 4, Math.abs(cx), 7]; };
+  const parts = [
+    [-11, -8 + Math.max(0, -step), 9, 8 + up], [2, -8 + Math.max(0, step), 9, 8 + up], arm(L), arm(R),
+    [-12, -40, 6, 8], [6, -40, 6, 8], [-12, -36, 24, 31], [-18, -30, 36, 20], L, R,
+  ];
+  for (const [a, b, w, h] of parts) box(x + a - 2, y + b - 2, w + 4, h + 4, o.bad ? '#ffffff' : '#07070d');
+  parts.forEach(([a, b, w, h], i) => {
+    box(x + a, y + b, w, h, i < 4 ? '#5c6076' : i < 6 ? '#5c6076' : '#888da6');
+    if (i > 5) { box(x + a, y + b, w, 4, '#b9bed3'); box(x + a, y + b + h - 4, w, 4, '#5c6076'); }
+  });
+  for (const b of [L, R]) { for (const d of [4, 9, 14]) box(x + b[0] + d, y + b[1] + 6, 2, 7, '#3b3e50'); }
+  box(x - 14, y - 16, 4, 2, '#3b3e50'); box(x - 12, y - 14, 2, 4, '#3b3e50'); box(x + 8, y - 30, 4, 2, '#3b3e50'); // cracks
+  const e = f * 3;
+  box(x - 12 + e, y - 27, 24, 9, '#1b1c28'); // heavy brow with burning eyes
+  box(x - 9 + e, y - 25, 6, 6, '#ff7a1a'); box(x + 3 + e, y - 25, 6, 6, '#ff7a1a'); box(x - 7 + e, y - 25, 2, 4, '#fff3c4'); box(x + 5 + e, y - 25, 2, 4, '#fff3c4');
+  box(x - 8 + e, y - 14, 16, 4, '#1b1c28'); box(x - 6 + e, y - 14, 4, 2, '#e8dfc4'); box(x + 3 + e, y - 14, 4, 2, '#e8dfc4');
+}
+const floorY = (row) => OY + row * RH + RH - 8;
+
+function draw(g, dt) {
+  clock += dt; shake *= 0.86; flash = Math.max(0, flash - dt * 3);
+  c.setTransform(k, 0, 0, k, 0, 0); c.fillStyle = '#07070d'; c.fillRect(0, 0, VW, VH);
+  const q = calm ? 0 : shake; c.translate((Math.random() - 0.5) * q, (Math.random() - 0.5) * q);
+  box(OX - 8, OY - 8, BW + 16, BH + 16, '#3a3a4d');
+  g.rooms.forEach((r, i) => {
+    const x = OX + (i % COLS) * RW, y = OY + Math.floor(i / COLS) * RH;
+    const lit = r.lit || (r.fix > 0.35 && Math.floor(clock * 14) % 3 === 0);
+    box(x, y, RW, RH - 8, g.frenzy ? '#2a0716' : lit ? '#ffd23f' : '#12121c');
+    if (i % COLS) box(x - 2, y, 4, 24, '#3a3a4d'); // stub wall: the doorway is open
+    box(x + r.lamp - 1, y, 2, 40, lit ? '#8a6a00' : '#3a3a4d');
+    box(x + r.lamp - 9, y + 40, 18, 10, lit ? '#ffffff' : '#3a3a4d');
+  });
+  for (const p of g.people) {
+    const y = floorY(p.climb ? p.from + (p.row - p.from) * (1 - p.climb / 0.8) : p.row), x = OX + p.x, lit = !g.frenzy && roomAt(g, p.row, p.x).lit;
+    const jump = p.mood === 'scared' ? Math.abs(Math.sin(clock * 18)) * 6 : 0;
+    if (p.guard && !g.frenzy && !p.climb) { c.fillStyle = lit ? 'rgba(255,255,255,.35)' : 'rgba(255,226,110,.8)'; c.beginPath(); c.moveTo(x, y - 28); const e = Math.max(OX, Math.min(OX + BW, x + p.dir * 100)); c.lineTo(e, y - 50); c.lineTo(e, y); c.fill(); }
+    const col = p.guard ? (lit ? '#1d3fd1' : '#6f8cff') : lit ? '#14142a' : '#c9cbe6';
+    box(x - 7, y - 26 - jump, 14, 26, col); box(x - 6, y - 38 - jump, 12, 12, col);
+    if (p.guard) box(x - 8, y - 42 - jump, 16, 5, '#ffffff');
+    if (p.mood === 'attack') { box(x + p.dir * 9 - 3, y - 44, 6, 24, '#e01230'); text('!', x, y - 46, 18, '#e01230', 'center'); }
+    if (p.mood === 'stun') text('?', x, y - 44, 18, '#fff', 'center');
+    if (p.mood === 'scared') { box(x - 12, y - 40 - jump, 4, 14, col); box(x + 8, y - 40 - jump, 4, 14, col); }
+  }
+  const m = g.m, t = m.hop ? 1 - m.hop / HOP : 1, my = floorY(m.from + (m.row - m.from) * t), mx = OX + m.x;
+  if (!m.safe || Math.floor(clock * 14) % 2) {
+    gargoyle(mx, my, { face: m.face, run: m.dir && m.x > 13 && m.x < BW - 13, hop: m.hop > 0, bad: exposed(g), jab: jab.t, dir: jab.dir, arm: jab.arm });
+  }
+  jab.t -= dt;
+  // Knocked-out people tumble off the walls and drop off the bottom of the screen
+  fly = fly.filter((p) => p.y < VH + 60);
+  for (const p of fly) {
+    p.vy += 900 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.vr * dt;
+    if ((p.x < 14 && p.vx < 0) || (p.x > VW - 14 && p.vx > 0)) { p.vx *= -0.55; p.vr *= -1; shake = Math.max(shake, 5); beep(140, 60, 0.07, 0.06); }
+    c.save(); c.translate(p.x, p.y); c.rotate(p.r);
+    const col = p.guard ? '#6f8cff' : '#e9eaff';
+    for (const [o, f] of [[2, '#07070d'], [0, col]]) for (const [a, b, w, h] of [[-7, -6, 14, 18], [-6, -20, 12, 12], [-17, -14, 10, 5], [7, -14, 10, 5], [-9, 12, 6, 12], [3, 12, 6, 12]]) { c.fillStyle = f; c.fillRect(a - o, b - o, w + o * 2, h + o * 2); }
+    c.fillStyle = '#07070d'; c.fillRect(-4, -16, 3, 3); c.fillRect(2, -16, 3, 3); c.restore();
+  }
+  stars = stars.filter((p) => (p.t -= dt) > 0);
+  for (const p of stars) { c.save(); c.translate(p.x, p.y); c.rotate(p.r); for (const [z, f] of [[24, '#ff7a1a'], [14, '#ffffff']]) { c.fillStyle = f; c.fillRect(-z / 2, -z / 2, z, z); c.rotate(Math.PI / 4); c.fillRect(-z / 2, -z / 2, z, z); c.rotate(0.3); } c.restore(); }
+  bits = bits.filter((b) => (b.t -= dt) > 0);
+  for (const b of bits) { b.x += b.vx * dt; b.y += b.vy * dt; b.vy += 700 * dt; box(b.x, b.y, b.s, b.s, b.col); }
+  pops = pops.filter((p) => (p.t -= dt) > 0);
+  for (const p of pops) { const y = p.y - (0.8 - p.t) * 40; text(p.s, p.x + 2, y + 2, p.z, '#07070d', 'center'); text(p.s, p.x, y, p.z, p.col, 'center'); }
+  if (flash) { c.fillStyle = `rgba(255,77,122,${flash * 0.5})`; c.fillRect(-20, -20, VW + 40, VH + 40); }
+  text(g.score.toLocaleString('en-GB'), 12, 38, 28, '#fff');
+  for (let i = 0; i < 3; i++) box(VW - 30 - i * 24, 18, 18, 18, i < g.lives ? '#888da6' : '#2a2a38');
+  text(g.frenzy ? `Punch everyone! ${Math.ceil(g.frenzy)}` : g.chain ? `Next punch ×${2 ** Math.min(4, g.chain)}` : `Night ${g.wave}${g.lives < 3 ? `, ${g.clean}/${CLEAN} clean` : ''}`, 12, 62, 16, g.frenzy || g.chain ? '#ffd23f' : '#a9abc6');
+  text(`${g.people.filter((p) => !p.guard).length} left`, VW - 12, 62, 16, '#a9abc6', 'right');
+  if (banner && (banner.t -= dt) > 0) { box(0, 290, VW, 54, '#07070d'); text(banner.s, VW / 2, 328, 28, '#ffd23f', 'center'); }
+}
+
+// ---------- sound: plain square waves
+let ac;
+function beep(from, to, len, vol = 0.08, type = 'square', delay = 0) {
+  if (!ac || ac.state !== 'running') return;
+  const t = ac.currentTime + delay, o = ac.createOscillator(), v = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(from, t); o.frequency.exponentialRampToValueAtTime(to, t + len);
+  v.gain.setValueAtTime(vol, t); v.gain.exponentialRampToValueAtTime(0.0001, t + len); o.connect(v).connect(ac.destination); o.start(t); o.stop(t + len);
+}
+function wake() { const A = window.AudioContext || window.webkitAudioContext; if (A) { ac ||= new A(); ac.resume().catch(() => {}); } }
+const burst = (x, row, col, n) => { for (let i = 0; i < n; i++) bits.push({ x: OX + x, y: floorY(row) - 24, vx: rnd(220, -220), vy: rnd(40, -260), s: rnd() < 0.5 ? 4 : 6, col, t: rnd(0.7, 0.3) }); };
+const pop = (x, row, s, col, z = 18) => pops.push({ x: Math.max(60, Math.min(VW - 60, OX + x)), y: floorY(row) - 44, s, col, z, t: 0.8 });
+const react = {
+  hop() { beep(240, 420, 0.06, 0.03); },
+  smash(x, row) { burst(x, row, '#ffffff', 10); shake = 5; beep(1600, 200, 0.12, 0.06, 'sawtooth'); },
+  punch(x, row, pts, n, dir, guard) {
+    const y = floorY(row) - 22;
+    jab = { t: 0.2, dir, arm: dir > 0 ? 0 : 1 };
+    fly.push({ x: OX + x, y, vx: dir * rnd(520, 380), vy: rnd(-260, -400), r: 0, vr: dir * rnd(16, 9), guard });
+    stars.push({ x: OX + x + dir * 24, y, r: rnd(3), t: 0.12 }); burst(x, row, '#ffffff', 8);
+    pop(x, row, pts, '#fff', 16 + Math.min(5, n) * 4); shake = 7 + Math.min(n, 8) * 2; stop = calm ? 0 : 0.07;
+    beep(190, 45, 0.16, 0.16); beep(900, 120, 0.05, 0.07, 'sawtooth'); const f = 180 * 2 ** (Math.min(n, 9) / 6); beep(f * 1.5, f * 3, 0.1, 0.06, 'square', 0.08); navigator.vibrate?.(30);
+  },
+  hurt(x, row) { burst(x, row, '#ffd23f', 20); flash = 1; shake = 22; stop = calm ? 0 : 0.18; beep(400, 50, 0.4, 0.12, 'sawtooth'); navigator.vibrate?.(120); },
+  chainLost() { beep(300, 180, 0.1, 0.04); },
+  relight() { beep(700, 900, 0.05, 0.03); },
+  blackout() { banner = { s: 'Blackout!', t: 1.2 }; flash = 1; shake = 18; [110, 165, 220, 330].forEach((f, i) => beep(f, f, 0.16, 0.09, 'square', i * 0.08)); },
+  frenzyEnd() { beep(500, 200, 0.2, 0.05); },
+  guard() { banner = { s: 'More guards!', t: 1 }; beep(600, 800, 0.2); },
+  clear(won) { banner = { s: won ? 'Extra life!' : 'Building empty', t: 1.2 }; [262, 330, 392, 523].forEach((f, i) => beep(f, f, 0.12, 0.08, 'square', i * 0.09)); },
+  over() { end(); },
+};
+
+// ---------- input and loop
+let g = newGame(), live = false, from = null;
+const KEYS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', a: 'left', d: 'right', w: 'up', s: 'down' };
+addEventListener('keydown', (e) => { const d = KEYS[e.key]; if (d && live) { e.preventDefault(); if (!e.repeat) steer(g, d); } });
+addEventListener('pointerdown', (e) => { wake(); if (live) from = { id: e.pointerId, x: e.clientX, y: e.clientY }; });
+addEventListener('pointermove', (e) => { // turns as soon as the finger moves, without waiting for it to lift
+  if (!live || from?.id !== e.pointerId) return;
+  const x = e.clientX - from.x, y = e.clientY - from.y;
+  if (Math.max(Math.abs(x), Math.abs(y)) < 22) return;
+  steer(g, Math.abs(x) > Math.abs(y) ? (x < 0 ? 'left' : 'right') : y < 0 ? 'up' : 'down');
+  from.x = e.clientX; from.y = e.clientY;
+});
+for (const n of ['pointerup', 'pointercancel']) addEventListener(n, () => { from = null; });
+const $ = (i) => document.getElementById(i);
+let best = 0; try { best = +localStorage.getItem('blackout2.best') || 0; } catch { /* storage blocked */ }
+const RULES = 'Swipe to run and to jump between floors.<br><br><b>Yellow room:</b> they hit you after a “!”<br><i>Black room:</i> you punch them out.<br><br>Run into a lamp to smash it and stun the whole room.<br><br>Three lives. Clear five nights without a hit to win one back.';
+$('m').innerHTML = RULES;
+function end() {
+  live = false; const rec = g.score > best; if (rec) { best = g.score; try { localStorage.setItem('blackout2.best', best); } catch { /* storage blocked */ } }
+  setTimeout(() => { $('t').textContent = g.score.toLocaleString('en-GB'); $('m').innerHTML = `${rec ? 'New best!' : 'Best ' + best.toLocaleString('en-GB')}<br>Night ${g.wave}, longest chain ${g.best}`; $('go').textContent = 'Again'; $('card').hidden = false; $('go').focus(); }, 700);
+}
+$('go').onclick = () => { wake(); g = newGame(); bits = []; pops = []; fly = []; stars = []; banner = null; $('card').hidden = true; live = true; $('go').blur(); };
+let last = performance.now(), acc = 0;
+function loop(now) {
+  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000)); last = now;
+  if (stop > 0) stop -= dt;
+  else if (live && !document.hidden) for (acc += dt; acc >= DT; acc -= DT) step(g);
+  for (const [n, ...a] of g.ev.splice(0)) react[n]?.(...a);
+  draw(g, dt); requestAnimationFrame(loop);
+}
+c = $('hero').getContext('2d'); c.scale(3, 3); gargoyle(50, 56, { face: 1, jab: 0 }); c = screen2d;
+requestAnimationFrame(loop);
+if (location.hash === '#test') window.blackout = { newGame, step, steer, roomAt, exposed, RW, ROWS, COLS, get g() { return g; } };
+}
+</script>
+</body>
+</html>
