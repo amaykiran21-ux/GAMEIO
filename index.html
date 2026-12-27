@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mothfold</title>
+<meta name="claude:search" content="Mothfold is an original arcade puzzle game. Swipe to fold a lamplit cloth sheet so that matching eyespots meet and open into moths. It has an endless night, a 90 second rush and a daily sheet, plus a field guide of 24 moths to collect. Night garden in deep teal with a glowing lilac sheet.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Fold the lamplit sheet, match the eyespots, open the moths. A quick, original arcade puzzle.">
+<meta name="theme-color" content="#0c3440">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-screen="home">
+<canvas id="scene" tabindex="0" aria-label="The sheet. Swipe to fold it. On a keyboard, arrow keys move the crease, Q and E turn it, Space folds."></canvas>
+
+<main id="home" class="screen">
+  <header><h1>Mothfold</h1><p>Fold the sheet. Match the eyespots. Open the moths.</p></header>
+  <div class="slot"></div>
+  <div class="menu">
+    <button class="mode" data-mode="night"><canvas width="144" height="144"></canvas><span><b>Night watch</b><small>Last until dawn, or longer</small></span><i data-best="night"></i></button>
+    <button class="mode" data-mode="rush"><canvas width="144" height="144"></canvas><span><b>Lamp rush</b><small>90 seconds, nothing fades</small></span><i data-best="rush"></i></button>
+    <button class="mode" data-mode="daily"><canvas width="144" height="144"></canvas><span><b>Daily sheet</b><small>12 folds, same sheet for everyone</small></span><i data-best="daily"></i></button>
+    <nav><button data-go="guide">Field guide <span id="found"></span></button><button data-go="board">Leaderboard</button><button data-go="help">How to play</button><button id="sound" aria-pressed="true">Sound on</button></nav>
+  </div>
+</main>
+
+<section id="play" class="screen">
+  <div class="hud">
+    <div><strong id="score">0</strong><em id="mult"></em></div>
+    <div class="mid"><div id="clock"></div><span id="pips" role="img"></span></div>
+    <div class="right"><button id="pause" aria-label="Pause"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M7 4h4v16H7zM13 4h4v16h-4z" fill="currentColor"/></svg></button></div>
+  </div>
+  <p id="tip" aria-live="polite"></p>
+  <div class="slot"></div>
+</section>
+
+<section id="sheet" class="screen" role="dialog" aria-modal="true" aria-labelledby="sheet-title"><div class="card" id="card"></div></section>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
